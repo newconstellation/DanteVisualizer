@@ -12,6 +12,7 @@ A whole-network, signal-flow view of a Dante audio network, as an alternative to
 | 4 | Standalone Mac app | In progress (`mac/`) |
 | 5 | Instant updates from the netaudio daemon, Identify button | Done |
 | 6 | Monitor view (Dante Monitor folded in): problems, devices, clock, switches, cables, history | Done |
+| 7 | Windows app and installer (`windows/`) | Built, unsigned; not yet tried on a Dante network |
 
 The app is read-only unless you turn on **Edit** (see Patching below). Otherwise the only requests it sends to devices are metering start/stop (the same non-persistent request Dante Controller sends) and identify, when you press **Identify**. It never changes device settings.
 
@@ -29,6 +30,28 @@ The app is read-only unless you turn on **Edit** (see Patching below). Otherwise
 - **Network** menu: **Automatic** (the default) finds the port the Dante devices are on. On a Mac with several networks, pick the port yourself; the choice is remembered. Switching stops metering on the old network first. The window title shows the port in use.
 - Menus: ⌘O open a preset or setup, ⌘S save setup, ⌘1/⌘2 views, ⌘E expand or collapse all, ⌘L auto layout, ⌘0 fit.
 - It's arm64 only (netaudio's native core is arm64) and ad-hoc signed, so other Macs will show a Gatekeeper warning until it's signed with a Developer ID.
+
+## Windows app
+
+`windows\build.ps1` builds **Dante Visualizer &lt;version&gt; Setup.exe** (needs Inno Setup 6). Every push to `main` that touches the app also builds it on a GitHub Windows machine (**Actions → Windows installer**), installs it, checks the diagram server, the netaudio daemon and the Monitor view start, uninstalls it, and keeps the installer as a download on the run.
+
+- **Nothing else to install.** Like the Mac release, the installer carries its own Python with netaudio (a 50 MB download, about 190 MB installed). Windows 10 or 11, 64-bit.
+- **The window** is Microsoft Edge in app mode with its own profile, so it has no tabs or address bar and is kept apart from your browser. Closing it quits the app, and quitting tells every device to stop sending levels.
+- **The tray icon** by the clock has what the Mac app keeps in its menus: **Live signal levels**, **Network port** (Automatic, or pick the port; the choice is remembered), **Show logs** and **Quit**. Shortcuts that only exist in the Mac menus (⌘1, ⇧⌘E and so on) have buttons in the page.
+- **Windows Firewall.** The installer allows incoming UDP for the app's own Python and netaudio daemon on every network profile, because a Dante network with self-assigned 169.254 addresses shows up in Windows as an "Unidentified network", which Windows treats as Public. Without that, discovery and levels are silently blocked. Uninstalling removes the rules.
+- **Clock listening** (Monitor → Setup, ports 319/320) is off by default, as on the Mac: Dante Controller can't be used while it's on.
+- Data and logs: `%LOCALAPPDATA%\Dante Visualizer` (never in this repository). The app is installed in `Program Files` and never writes there.
+- **Not yet tried on a real Dante network.** The automated build checks it installs and starts; discovery, metering and patching need a run on a Windows PC on the network.
+- **Unsigned.** Windows SmartScreen shows "Windows protected your PC" the first time: **More info → Run anyway**. See below.
+
+### Windows code signing
+
+To get rid of the SmartScreen warning the installer and the app's executables need an Authenticode signature from a certificate Windows trusts. The Apple Developer ID doesn't carry over. The options:
+
+- **Azure Trusted Signing** (Microsoft's own service, about US$10 a month). Works with GitHub Actions directly, with no hardware token. It needs an Azure account and identity validation; Microsoft currently validates organizations with a few years of history, and individuals in the US and Canada.
+- **An OV or EV code signing certificate** from a certificate authority (Sectigo, DigiCert, SSL.com and others, roughly US$200 to US$600 a year). Since 2023 the private key must live on a hardware token or a cloud signing service, so signing in GitHub Actions needs the CA's cloud signing option. EV and OV both build SmartScreen reputation; neither skips the warning on day one any more.
+
+Once there is a certificate, the build signs `pythonw.exe`, `python.exe`, `netaudio-daemon.exe` and the setup file with `signtool` (or the Trusted Signing action), the same way `mac/release.sh` signs every native file before the app.
 
 ## Switching networks (workspaces)
 

@@ -296,6 +296,7 @@ def main():
         ap.error("--daemon can't be combined with --preset")
 
     feed = DaemonFeed(args.daemon, log=lambda m: print(m, flush=True)).start() if args.daemon else None
+    app_metering = {"live": True, "levels": bool(args.metering)}
     if feed and args.metering:
         feed.set_metering(True)
     monitor = None
@@ -578,6 +579,12 @@ def main():
             if path == "/api/metering":
                 feed.set_metering(bool(body.get("on")))
                 return self.send_json(200, {"metering": feed.metering})
+            # The Windows app: levels are on when its "Live signal levels" is ticked (app-levels)
+            # and the page is live (app-live); the Mac app works this out itself.
+            if path in ("/api/app-live", "/api/app-levels"):
+                app_metering["live" if path == "/api/app-live" else "levels"] = bool(body.get("on"))
+                feed.set_metering(app_metering["live"] and app_metering["levels"])
+                return self.send_json(200, {"metering": feed.metering})
             return self.send_json(404, {"error": "not found"})
 
         def do_GET(self):
@@ -677,6 +684,12 @@ def main():
     print(f"Dante Visualizer on http://{args.host}:{args.port}", flush=True)
     # SIGTERM (how the Mac app stops the server) ends like Ctrl-C, so metering is released.
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
+    if hasattr(signal, "SIGBREAK"):       # Windows: Ctrl-Break ends like Ctrl-C
+        signal.signal(signal.SIGBREAK, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
+    if os.environ.get("DV_STOP_ON_STDIN"):
+        # Windows has no SIGTERM to send, so the app stops the server by closing its stdin.
+        import _thread
+        threading.Thread(target=lambda: (sys.stdin.read(), _thread.interrupt_main()), daemon=True).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

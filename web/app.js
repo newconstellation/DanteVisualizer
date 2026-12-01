@@ -1377,6 +1377,11 @@ function updateLiveButton() {
 // Tell the Mac app (if this page is inside it) so it can start or stop metering.
 function tellApp(on) {
   try { window.webkit?.messageHandlers?.dv?.postMessage({ live: on }); } catch {}
+  // The Windows app opens the page with ?app=windows and has no message bridge: tell the server.
+  if (new URLSearchParams(location.search).get("app") === "windows") {
+    fetch("/api/app-live", { method: "POST", headers: { "Content-Type": "application/json" },
+                             body: JSON.stringify({ on }) }).catch(() => {});
+  }
 }
 
 function goOffline() {

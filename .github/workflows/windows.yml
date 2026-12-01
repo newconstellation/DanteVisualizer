@@ -1,0 +1,51 @@
+name: Windows installer
+
+on:
+  push:
+    branches: [main]
+    paths: ["windows/**", "server/**", "probe/**", "web/**", "requirements.txt", "mac/build_app.sh", ".github/workflows/windows.yml"]
+  pull_request:
+    paths: ["windows/**", "server/**", "probe/**", "web/**", "requirements.txt", "mac/build_app.sh", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build the installer
+        shell: pwsh
+        run: windows\build.ps1
+
+      - name: Smoke test the app folder
+        shell: pwsh
+        run: windows\build\app\python\python.exe windows\build\app\engine\windows\launcher.py --smoke
+
+      - name: Install, smoke test the installed copy, uninstall
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem "windows\build\*Setup.exe" | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=install.log" -Wait
+          $app = "$env:ProgramFiles\Dante Visualizer"
+          if (-not (Test-Path "$app\python\pythonw.exe")) { Get-Content install.log -Tail 40; throw "not installed" }
+          & "$app\python\python.exe" "$app\engine\windows\launcher.py" --smoke
+          if ($LASTEXITCODE -ne 0) { throw "smoke test of the installed copy failed" }
+          netsh advfirewall firewall show rule name="Dante Visualizer (engine)"
+          if ($LASTEXITCODE -ne 0) { throw "firewall rule missing" }
+          Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait
+          if (Test-Path "$app\python") { throw "uninstall left the app behind" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Dante-Visualizer-Windows-Setup
+          path: windows/build/*Setup.exe
+          if-no-files-found: error
