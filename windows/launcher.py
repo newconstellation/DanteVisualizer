@@ -290,7 +290,7 @@ class Engine:
             log(f"netaudio daemon not found at {exe}")
             return "failed"
         try:
-            d = self.launch([exe, "--port", DAEMON_PORT, "--interface", iface], "daemon.log",
+            d = self.launch([exe, "--port", DAEMON_PORT, "--interface", netif.daemon_name(iface)], "daemon.log",
                             {"NETAUDIO_METERING_PORT": DAEMON_METERING_PORT, "RUST_LOG": "warn"}, stdin=False)
         except OSError as e:
             log(f"daemon didn't start: {e}")
@@ -487,7 +487,8 @@ class App:
             names = []
             for i in netif.all_ipv4():
                 names.append(i["name"])
-                items.append(Item(f'{i["name"]}  ·  {i["ip"]}', (lambda n: lambda: self.pick_port(n))(i["name"]),
+                label = " · ".join(dict.fromkeys([netif.daemon_name(i["name"]), i["name"], i["ip"]]))
+                items.append(Item(label, (lambda n: lambda: self.pick_port(n))(i["name"]),
                                   checked=(lambda n: lambda _: self.settings.get("interface") == n)(i["name"]),
                                   radio=True))
             if chosen and chosen not in names:
@@ -595,7 +596,10 @@ def smoke():
     ok = engine.start()
     print("server:", engine.url, "running" if ok else "FAILED", "| daemon mode:", engine.using_daemon, flush=True)
     try:
-        print("netaudio daemon answers:", Engine.daemon_answers(), flush=True)
+        answers = Engine.daemon_answers()
+        print("netaudio daemon answers:", answers, flush=True)
+        if ports and not answers:
+            ok = False                  # a pinned port with an address must start the daemon
         for path in ("index.html", "app.js", "api/status", "api/workspace", "api/monitor/state"):
             with urllib.request.urlopen(engine.url + path, timeout=5) as r:
                 print(path, r.status, len(r.read()), "bytes", flush=True)

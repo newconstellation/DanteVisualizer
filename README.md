@@ -35,7 +35,7 @@ The app is read-only unless you turn on **Edit** (see Patching below). Otherwise
 
 `windows\build.ps1` builds **Dante Visualizer &lt;version&gt; Setup.exe** (needs Inno Setup 6). Every push to `main` that touches the app also builds it on a GitHub Windows machine (**Actions → Windows installer**), installs it, checks the diagram server, the netaudio daemon and the Monitor view start, uninstalls it, and keeps the installer as a download on the run.
 
-- **Nothing else to install.** Like the Mac release, the installer carries its own Python with netaudio (about 40 MB installed). Windows 10 or 11, 64-bit.
+- **Nothing else to install.** Like the Mac release, the installer carries its own Python with netaudio (a 50 MB download, about 190 MB installed). Windows 10 or 11, 64-bit.
 - **The window** is Microsoft Edge in app mode with its own profile, so it has no tabs or address bar and is kept apart from your browser. Closing it quits the app, and quitting tells every device to stop sending levels.
 - **The tray icon** by the clock has what the Mac app keeps in its menus: **Live signal levels**, **Network port** (Automatic, or pick the port; the choice is remembered), **Show logs** and **Quit**. Shortcuts that only exist in the Mac menus (⌘1, ⇧⌘E and so on) have buttons in the page.
 - **Windows Firewall.** The installer allows incoming UDP for the app's own Python and netaudio daemon on every network profile, because a Dante network with self-assigned 169.254 addresses shows up in Windows as an "Unidentified network", which Windows treats as Public. Without that, discovery and levels are silently blocked. Uninstalling removes the rules.

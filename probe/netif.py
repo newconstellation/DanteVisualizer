@@ -2,6 +2,8 @@
 
 The name of a port is what netaudio's --interface takes: on macOS the BSD name (en9), on
 Windows the adapter's description as ifaddr gives it ("Realtek USB GbE Family Controller").
+netaudio's native daemon is the exception on Windows: it wants the connection's friendly
+name ("Ethernet 2"), which daemon_name() gives.
 Uses ifaddr, which netaudio already depends on, so there is nothing to install. The Mac
 scripts keep using ifconfig; Windows has no ifconfig and uses this.
 """
@@ -24,7 +26,18 @@ def find(name):
     for a in _adapters():
         if name in (a.nice_name, a.name):
             return a
+    for a in _adapters():                 # a Windows friendly name ("Ethernet 2")
+        if any(ip.nice_name == name for ip in a.ips):
+            return a
     return None
+
+
+def daemon_name(name):
+    """The name netaudio's native daemon knows the port by: on Windows the friendly name
+    (ifaddr keeps it on each address), elsewhere the name itself."""
+    a = find(name)
+    ips = _ipv4s(a) if a else []
+    return ips[0].nice_name if ips and ips[0].nice_name else name
 
 
 def ipv4(name):
