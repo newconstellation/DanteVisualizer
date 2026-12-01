@@ -9,3 +9,6 @@ monitor-data/
 # Workspaces (one per Dante network: device lists, layouts, monitor history) and their exports.
 workspaces/
 *workspace.json
+# Windows build output and download cache.
+windows/build/
+windows/.cache/

@@ -42,6 +42,10 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+WINDOWS = sys.platform == "win32"
+if WINDOWS:
+    sys.path.insert(0, str(HERE))
+    import netif  # noqa: E402  (Windows has no ifconfig)
 DATA = Path(os.environ.get("DV_DATA") or HERE)
 IFACE = os.environ.get("DANTE_IF", "en9")
 log = logging.getLogger("meter_daemon")
@@ -69,10 +73,13 @@ app_settings.metering_port = args.port
 core.require()
 
 IFACE_IP = None
-for line in os.popen(f"ifconfig {IFACE} 2>/dev/null"):
-    if line.strip().startswith("inet "):
-        IFACE_IP = line.split()[1]
-        break
+if WINDOWS:
+    IFACE_IP = netif.ipv4(IFACE)
+else:
+    for line in os.popen(f"ifconfig {IFACE} 2>/dev/null"):
+        if line.strip().startswith("inet "):
+            IFACE_IP = line.split()[1]
+            break
 
 levels: dict[str, dict] = {}   # name -> {"t", "source", "tx", "rx"}
 ip_to_name: dict[str, str] = {}
@@ -102,7 +109,13 @@ def snapshot_ips():
 def write_levels():
     tmp = Path(args.out).with_suffix(".json.tmp")
     tmp.write_text(json.dumps({"updated": time.time(), "interface": IFACE, "devices": levels}, separators=(",", ":")))
-    os.replace(tmp, args.out)
+    try:
+        os.replace(tmp, args.out)
+    except PermissionError:
+        # Windows can't replace a file while the server has it open for reading; the next
+        # write (a fifth of a second later) gets through.
+        if not WINDOWS:
+            raise
 
 
 def on_meter_packet(data: bytes, addr):
@@ -122,6 +135,10 @@ def on_heartbeat(sock):
         data, addr = sock.recvfrom(65535)
     except BlockingIOError:
         return
+    on_heartbeat_data(data, addr)
+
+
+def on_heartbeat_data(data: bytes, addr):
     name = ip_to_name.get(addr[0])
     if not name:
         return
@@ -150,7 +167,8 @@ def on_heartbeat(sock):
 def heartbeat_socket():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+    if hasattr(socket, "SO_REUSEPORT"):          # not on Windows, where SO_REUSEADDR shares the port
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
     s.bind(("", 8708))
     if IFACE_IP:
         s.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP,
@@ -207,7 +225,23 @@ async def session():
         await listener.start()
         hb = heartbeat_socket()
         loop = asyncio.get_running_loop()
-        loop.add_reader(hb.fileno(), on_heartbeat, hb)
+        if WINDOWS:
+            # The Proactor event loop has no add_reader: read heartbeats on a thread instead.
+            hb.setblocking(True)
+            hb.settimeout(0.5)
+            import threading
+            def read_heartbeats():
+                while hb.fileno() != -1:
+                    try:
+                        data, addr = hb.recvfrom(65535)
+                    except socket.timeout:
+                        continue
+                    except OSError:
+                        return
+                    loop.call_soon_threadsafe(on_heartbeat_data, data, addr)
+            threading.Thread(target=read_heartbeats, daemon=True).start()
+        else:
+            loop.add_reader(hb.fileno(), on_heartbeat, hb)
         started = []
         idents = {}
         try:
@@ -250,7 +284,8 @@ async def session():
                 except asyncio.TimeoutError:
                     pass
         finally:
-            loop.remove_reader(hb.fileno())
+            if not WINDOWS:
+                loop.remove_reader(hb.fileno())
             hb.close()
             if started:
                 async def stop_one(server_name, d, name):
@@ -278,6 +313,8 @@ async def stats_logger():
 
 def iface_network(name):
     """The port's IPv4 network (from ifconfig's netmask), or None."""
+    if WINDOWS:
+        return netif.network(name)
     for line in os.popen(f"ifconfig {name} 2>/dev/null"):
         f = line.split()
         if f[:1] == ["inet"] and "netmask" in f:
@@ -290,6 +327,8 @@ def iface_network(name):
 
 
 def iface_ipv4(name):
+    if WINDOWS:
+        return netif.ipv4(name)
     for line in os.popen(f"ifconfig {name} 2>/dev/null"):
         if line.strip().startswith("inet "):
             return line.split()[1]
@@ -309,8 +348,19 @@ def interface_gone():
 
 async def main():
     loop = asyncio.get_running_loop()
-    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        loop.add_signal_handler(sig, stopping.set)
+    if WINDOWS:
+        # No POSIX signals on Windows. The app stops the helper by closing its stdin
+        # (DV_STOP_ON_STDIN); Ctrl-C and Ctrl-Break work when run by hand.
+        def stop(*_):
+            loop.call_soon_threadsafe(stopping.set)
+        for sig in (signal.SIGINT, signal.SIGBREAK):
+            signal.signal(sig, stop)
+        if os.environ.get("DV_STOP_ON_STDIN"):
+            import threading
+            threading.Thread(target=lambda: (sys.stdin.read(), stop()), daemon=True).start()
+    else:
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            loop.add_signal_handler(sig, stopping.set)
     w = asyncio.create_task(writer())
     s = asyncio.create_task(stats_logger())
     code = 0

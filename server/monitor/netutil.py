@@ -1,18 +1,22 @@
 """Small network helpers: list interfaces, read the ARP table, ping a host.
 
 Uses only the Python standard library and the tools built into macOS
-(ifconfig, arp, ping), so nothing extra needs to be installed.
+(ifconfig, arp, ping) or Windows (arp, ping; ports come from ifaddr, which
+netaudio brings along), so nothing extra needs to be installed.
 """
 import platform
 import re
 import subprocess
 
 IS_MAC = platform.system() == "Darwin"
+IS_WINDOWS = platform.system() == "Windows"
+# Windows: run arp and ping without flashing a console window.
+_FLAGS = {"creationflags": 0x08000000} if IS_WINDOWS else {}   # CREATE_NO_WINDOW
 
 
 def _run(cmd, timeout=5):
     try:
-        out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, errors="replace", **_FLAGS)
         return out.stdout
     except Exception:
         return ""
@@ -21,7 +25,19 @@ def _run(cmd, timeout=5):
 def list_interfaces():
     """Return [{'name': 'en0', 'ip': '169.254.1.2', 'netmask': ...}, ...] (IPv4 only)."""
     result = []
-    if IS_MAC:
+    if IS_WINDOWS:
+        try:
+            import ifaddr
+            adapters = ifaddr.get_adapters()
+        except Exception:
+            adapters = []
+        for a in adapters:
+            for ip in a.ips:
+                if isinstance(ip.ip, str):
+                    mask_int = (0xFFFFFFFF << (32 - ip.network_prefix)) & 0xFFFFFFFF
+                    mask = ".".join(str((mask_int >> s) & 255) for s in (24, 16, 8, 0))
+                    result.append({"name": a.nice_name, "ip": ip.ip, "netmask": mask})
+    elif IS_MAC:
         text = _run(["ifconfig"])
         current = None
         for line in text.splitlines():
@@ -49,10 +65,10 @@ def list_interfaces():
 def arp_table():
     """Return {ip: 'aa:bb:cc:dd:ee:ff'} from the computer's ARP cache."""
     table = {}
-    text = _run(["arp", "-an"]) if IS_MAC else _run(["ip", "neigh"])
+    text = _run(["arp", "-a"]) if IS_WINDOWS else _run(["arp", "-an"]) if IS_MAC else _run(["ip", "neigh"])
     for line in text.splitlines():
         ip = re.search(r"(\d+\.\d+\.\d+\.\d+)", line)
-        mac = re.search(r"(([0-9a-fA-F]{1,2}:){5}[0-9a-fA-F]{1,2})", line)
+        mac = re.search(r"(([0-9a-fA-F]{1,2}[:-]){5}[0-9a-fA-F]{1,2})", line)   # Windows writes aa-bb-…
         if ip and mac:
             table[ip.group(1)] = normalize_mac(mac.group(1))
     return table
@@ -68,10 +84,16 @@ def normalize_mac(mac):
 
 def ping(ip, timeout_s=1):
     """Ping once. Returns round-trip time in milliseconds, or None if no reply."""
-    if IS_MAC:
+    if IS_WINDOWS:
+        cmd = ["ping", "-n", "1", "-w", str(int(timeout_s * 1000)), ip]
+    elif IS_MAC:
         cmd = ["ping", "-c", "1", "-t", str(max(1, int(timeout_s))), "-W", str(int(timeout_s * 1000)), ip]
     else:
         cmd = ["ping", "-c", "1", "-W", str(max(1, int(timeout_s))), ip]
     text = _run(cmd, timeout=timeout_s + 2)
     m = re.search(r"time[=<]([\d.]+)\s*ms", text)
+    if not m and IS_WINDOWS and "TTL=" in text.upper():
+        # Windows in another language words "time" differently; a reply still carries TTL=.
+        m = re.search(r"[=<]([\d.]+)\s*ms", text)
+        return float(m.group(1)) if m else 1.0
     return float(m.group(1)) if m else None

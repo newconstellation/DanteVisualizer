@@ -1,0 +1,30 @@
+# Exact versions for the Windows build (Python 3.14, win_amd64), resolved with
+#   uv pip compile requirements.txt windows/requirements.txt -c mac/python-lock.txt \
+#     --python-platform x86_64-pc-windows-msvc --python-version 3.14 --only-binary :all:
+annotated-doc==0.0.6
+annotated-types==0.8.0
+cffi==2.1.1
+click==8.5.1
+colorama==0.4.6
+cryptography==50.0.2
+ifaddr==0.2.0
+jack-client==0.5.7
+markdown-it-py==4.3.0
+mdurl==0.1.2
+netaudio==0.5.7
+pillow==13.0.0
+pycparser==3.12
+pydantic==2.14.3
+pydantic-core==2.50.4
+pygments==2.21.0
+pystray==0.19.5
+pywin32==312
+pyyaml==6.0.3
+rich==15.0.0
+segno==1.6.6
+shellingham==1.5.4
+six==1.17.0
+typer==0.29.1
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+zeroconf==0.154.0
