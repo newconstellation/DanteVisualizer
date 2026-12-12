@@ -55,6 +55,62 @@ import dante_iface  # noqa: E402
 import netif  # noqa: E402
 
 
+class ProcessJob:
+    """A Windows job object holding every process the engine starts, and whatever those start
+    in turn (the server's snapshot refresh runs through cmd.exe, for one). Killing a process
+    on Windows leaves its children running; they keep the app's files locked, so the
+    uninstaller can't remove them. kill_all() ends the whole tree, and so does the launcher
+    quitting, even if it crashes (KILL_ON_JOB_CLOSE). Does nothing on other systems."""
+
+    def __init__(self):
+        self.handle = None
+        if not WINDOWS:
+            return
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateJobObjectW.restype = wintypes.HANDLE
+        k32.CreateJobObjectW.argtypes = (wintypes.LPVOID, wintypes.LPCWSTR)
+        k32.SetInformationJobObject.argtypes = (wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD)
+        k32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+        k32.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
+        self.k32 = k32
+
+        class BASIC(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD)]
+
+        class IO(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_uint64) for n in ("ReadOps", "WriteOps", "OtherOps",
+                                                       "ReadBytes", "WriteBytes", "OtherBytes")]
+
+        class EXTENDED(ctypes.Structure):
+            _fields_ = [("Basic", BASIC), ("Io", IO), ("ProcessMemoryLimit", ctypes.c_size_t),
+                        ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                        ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+        handle = k32.CreateJobObjectW(None, None)
+        if not handle:
+            log(f"couldn't create a job object: {ctypes.get_last_error()}")
+            return
+        info = EXTENDED()
+        info.Basic.LimitFlags = 0x2000          # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not k32.SetInformationJobObject(handle, 9, ctypes.byref(info), ctypes.sizeof(info)):  # extended limits
+            log(f"couldn't set up the job object: {ctypes.get_last_error()}")
+        self.handle = handle
+
+    def add(self, p):
+        if self.handle and not self.k32.AssignProcessToJobObject(self.handle, int(p._handle)):
+            log(f"couldn't add pid {p.pid} to the job object: {ctypes.get_last_error()}")
+
+    def kill_all(self):
+        """End every process still in the job. The job stays usable for the next start."""
+        if self.handle:
+            self.k32.TerminateJobObject(self.handle, 1)
+
+
 def log(msg):
     line = time.strftime("%Y-%m-%d %H:%M:%S ") + msg
     try:
@@ -143,6 +199,7 @@ class Engine:
         self.stopping = False
         self.status = "Starting…"
         self.error = None
+        self.job = ProcessJob()
 
     # ---- settings
     @property
@@ -188,6 +245,7 @@ class Engine:
                              stdin=subprocess.PIPE if stdin else subprocess.DEVNULL,
                              stdout=logf, stderr=subprocess.STDOUT, **kw)
         logf.close()
+        self.job.add(p)
         return p
 
     @staticmethod
@@ -250,6 +308,7 @@ class Engine:
             except subprocess.TimeoutExpired:
                 pass
         self.daemon = None
+        self.job.kill_all()                     # anything they left behind (the snapshot refresh, say)
 
     def forget_network(self):
         for f in ("live_snapshot.json", "levels.json"):
