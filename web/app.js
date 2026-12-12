@@ -92,29 +92,105 @@ function portPos(n, side, channelId) {
 }
 
 // ---------- auto layout ----------
+// Blocks go in groups that keep the signal flowing left to right (sources, hub,
+// destinations in the Network view; outputs, inputs in Signal flow). A group with many
+// blocks wraps into several columns, and the number of columns is picked so the whole
+// diagram matches the shape of the window: a wide screen gets more, shorter columns,
+// so the blocks stay big enough to read. The busiest blocks sit in the column nearest
+// the middle, where their wires are shortest.
+const GAP_Y = 50;        // between blocks in a column
+const GAP_INNER = 150;   // between columns of the same group
+const GAP_MID = 340;     // between groups, where the bundles and their labels run
+const MAX_ZOOM = 1.4;    // same cap as fit()
+
+// Split an ordered list into n columns of about equal height, keeping the order.
+function wrapColumns(list, n) {
+  if (!list.length || n <= 1) return [list];
+  const hs = list.map((x) => nodeHeight(x) + GAP_Y);
+  const total = hs.reduce((a, b) => a + b, 0);
+  const cols = Array.from({ length: n }, () => []);
+  let acc = 0;
+  list.forEach((x, i) => {
+    const c = Math.min(n - 1, Math.floor(((acc + hs[i] / 2) / total) * n));
+    cols[c].push(x);
+    acc += hs[i];
+  });
+  return cols.filter((c) => c.length);
+}
+const columnHeight = (col) => col.reduce((s, x) => s + nodeHeight(x) + GAP_Y, -GAP_Y);
+
+// The window's shape, for picking the number of columns; 16:9 if it isn't laid out yet.
+function canvasSize() {
+  const r = svg.getBoundingClientRect();
+  return r.width > 50 && r.height > 50 ? { w: r.width - 48, h: r.height - 48 } : { w: 1600, h: 900 };
+}
+
+// groups: [{ list, wrap: "left" | "right" | "none" }] from left to right. A "left" group's
+// first column is its rightmost (nearest the middle); a "right" group's is its leftmost.
+// Tries every column count (up to a limit) and keeps the one that would zoom in the most.
+function layoutGroups(groups, midGap) {
+  const canvas = canvasSize();
+  // Wires that run right to left (the hub sending back to a source, say) loop under all the
+  // blocks, one 26 px lane per pair of blocks, so they add to the height to fit.
+  const groupOf = new Map();
+  groups.forEach((g, i) => g.list.forEach((n) => groupOf.set(n.id, i)));
+  const backPairs = new Set();
+  for (const r of state.routes) {
+    const s = nodeIdFor(r.srcDevice, "tx"), d = nodeIdFor(r.dstDevice, "rx");
+    if (groupOf.has(s) && groupOf.has(d) && (groupOf.get(s) > groupOf.get(d) || s === d)) backPairs.add(s + "=>" + d);
+  }
+  const loops = backPairs.size ? 40 + 26 * backPairs.size : 0;
+  const choices = groups.map((g) => {
+    const max = g.wrap === "none" ? 1 : Math.max(1, Math.min(g.list.length, 12));
+    return Array.from({ length: max }, (_, i) => wrapColumns(g.list, i + 1));
+  });
+  const options = [];
+  const walk = (i, acc) => {
+    if (i < choices.length) { for (const cols of choices[i]) walk(i + 1, [...acc, cols]); return; }
+    const pick = acc.filter((cols) => cols.length && cols[0].length);
+    const ncols = pick.reduce((s, cols) => s + cols.length, 0);
+    const width = pick.reduce((s, cols) => s + cols.length * W + (cols.length - 1) * GAP_INNER, 0)
+      + (pick.length - 1) * midGap;
+    const height = Math.max(...pick.flat().map(columnHeight), HEADER + SUMMARY);
+    // Leave room for the bundle labels and the wires that loop under the blocks.
+    const k = Math.min(MAX_ZOOM, canvas.w / (width + 120), canvas.h / (height + 160 + loops));
+    options.push({ k, ncols, pick: acc });
+  };
+  walk(0, []);
+  // The biggest blocks win; among layouts within a few percent of that, the fewest columns.
+  const top = Math.max(...options.map((o) => o.k));
+  const best = options.filter((o) => o.k >= top * 0.97).sort((a, b) => a.ncols - b.ncols)[0];
+
+  const pos = {};
+  let x = 0;
+  best.pick.forEach((cols, gi) => {
+    if (!cols[0].length) return;
+    const ordered = groups[gi].wrap === "left" ? [...cols].reverse() : cols;
+    for (const col of ordered) {
+      let y = -columnHeight(col) / 2;
+      for (const n of col) { pos[n.id] = { x, y }; y += nodeHeight(n) + GAP_Y; }
+      x += W + GAP_INNER;
+    }
+    x += midGap - GAP_INNER;
+  });
+  return pos;
+}
+
 function autoLayout() {
   const ns = nodes();
-  const pos = {};
-  const gapY = 50, colGap = 340;
-  const stack = (list, x) => {
-    const total = list.reduce((s, n) => s + nodeHeight(n) + gapY, -gapY);
-    let y = -total / 2;
-    for (const n of list) { pos[n.id] = { x, y }; y += nodeHeight(n) + gapY; }
-  };
-
+  let pos;
   if (state.mode === "flow") {
     const order = deviceOrder();
     const txs = ns.filter((n) => n.tx).sort((a, b) => order(a) - order(b));
     const rxs = ns.filter((n) => n.rx).sort((a, b) => order(a) - order(b));
-    stack(txs, 0);
-    stack(rxs, W + colGap + 120);
+    pos = layoutGroups([{ list: txs, wrap: "left" }, { list: rxs, wrap: "right" }], GAP_MID + 120);
   } else {
     // Put the busiest device (the hub) in the middle. Devices that mostly feed it go left,
-    // devices it mostly feeds go right; ties alternate to keep the columns balanced.
+    // devices it mostly feeds go right; ties alternate to keep the sides balanced.
     const totals = new Map(ns.map((n) => [n.id, 0]));
     for (const r of state.routes) {
       if (totals.has(r.srcDevice)) totals.set(r.srcDevice, totals.get(r.srcDevice) + 1);
-      totals.set(r.dstDevice, totals.get(r.dstDevice) + 1);
+      if (totals.has(r.dstDevice)) totals.set(r.dstDevice, totals.get(r.dstDevice) + 1);
     }
     const hub = [...ns].sort((a, b) => totals.get(b.id) - totals.get(a.id))[0];
     const left = [], right = [];
@@ -126,9 +202,8 @@ function autoLayout() {
       else if (fromHub > toHub) right.push(n);
       else (left.length <= right.length ? left : right).push(n);
     }
-    stack(left, 0);
-    stack([hub], W + colGap);
-    stack(right, 2 * (W + colGap));
+    pos = layoutGroups([{ list: left, wrap: "left" }, { list: hub ? [hub] : [], wrap: "none" },
+      { list: right, wrap: "right" }], GAP_MID);
   }
   state.positions[state.mode] = pos;
   persistLayout();
