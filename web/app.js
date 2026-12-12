@@ -26,6 +26,7 @@ const state = {
   positions: {},                          // per mode: { nodeId: {x, y} }
   view: { x: 40, y: 40, k: 1 },
   selected: null,                         // node id
+  multi: new Set(),                       // node ids picked with a drag-box or shift-click, moved together
   hoverRoute: null,
   armed: null,           // Edit mode: the output picked to patch from, {device, ch}
   trace: null,           // what was clicked: {kind:'channel',device,side,ch} | {kind:'route',id} | {kind:'bundle',key}
@@ -280,6 +281,8 @@ function render() {
   const placed = [];
   let lane = 0;
   nodesLayer.replaceChildren();
+  for (const id of state.multi) if (!byId.has(id)) state.multi.delete(id);
+  updateSelectionPill();
   const sel = state.selected;
   const selDevice = sel ? byId.get(sel)?.device.name : null;
   const related = (r) => !selDevice || r.srcDevice === selDevice || r.dstDevice === selDevice;
@@ -468,7 +471,7 @@ function drawNode(n, groups) {
   const d = n.device;
   const color = state.colors.get(d.name);
   const expanded = state.expanded.has(n.id);
-  const g = el("g", { class: "node" + (d.online ? "" : " offline") + (state.selected === n.id ? " selected" : ""), transform: `translate(${p.x},${p.y})`, "data-id": n.id }, nodesLayer);
+  const g = el("g", { class: "node" + (d.online ? "" : " offline") + (state.selected === n.id || state.multi.has(n.id) ? " selected" : ""), transform: `translate(${p.x},${p.y})`, "data-id": n.id }, nodesLayer);
   el("rect", { class: "body", width: W, height: h, rx: 10 }, g);
   el("rect", { class: "accent", width: 6, height: h, rx: 3, fill: color }, g);
   const header = el("g", { class: "header" }, g);
@@ -1074,17 +1077,22 @@ function makeDraggable(handle, n) {
     e.stopPropagation();
     e.preventDefault();
     const start = toCanvas(e);
-    const id = n.id, mode = state.mode;
-    const orig = { ...state.positions[mode][id] };
+    const id = n.id, mode = state.mode, shift = e.shiftKey;
+    // Dragging a block that's part of the multi-selection moves the whole group.
+    if (!state.multi.has(id) && !shift) state.multi.clear();
+    const ids = state.multi.has(id) ? [...state.multi] : [id];
+    const pos = state.positions[mode];
+    const orig = new Map(ids.filter((k) => pos[k]).map((k) => [k, { ...pos[k] }]));
     let moved = false;
     dragging = true;
     const move = (ev) => {
       const c = toCanvas(ev);
       if (!moved && Math.hypot(c.x - start.x, c.y - start.y) < 4) return;
       moved = true;
-      const p = state.positions[mode][id];
-      p.x = Math.round(orig.x + c.x - start.x);
-      p.y = Math.round(orig.y + c.y - start.y);
+      for (const [k, o] of orig) {
+        pos[k].x = Math.round(o.x + c.x - start.x);
+        pos[k].y = Math.round(o.y + c.y - start.y);
+      }
       render();
     };
     const up = () => {
@@ -1093,8 +1101,15 @@ function makeDraggable(handle, n) {
       window.removeEventListener("pointercancel", up);
       dragging = false;
       if (moved) persistLayout();
-      else {
+      else if (shift) {
+        // Shift-click: add the block to the selection, or take it out.
+        if (state.selected && state.selected !== id) state.multi.add(state.selected);
+        state.selected = null;
+        if (state.multi.has(id)) state.multi.delete(id); else state.multi.add(id);
+        render();
+      } else {
         // A click: select the device and toggle its channel list.
+        state.multi.clear();
         state.selected = id;
         toggleExpanded(id);
         persistLayout();
@@ -1107,9 +1122,73 @@ function makeDraggable(handle, n) {
   });
 }
 
+function clearMulti() {
+  if (!state.multi.size) return false;
+  state.multi.clear();
+  render();
+  return true;
+}
+// "3 devices selected" pill while a group is picked.
+function updateSelectionPill() {
+  const pill = document.getElementById("selection-pill");
+  if (!pill) return;
+  const n = state.multi.size;
+  pill.hidden = !n || state.view$ !== "diagram";
+  pill.querySelector(".count").textContent = `${n} block${n === 1 ? "" : "s"} selected`;
+}
+document.getElementById("selection-clear")?.addEventListener("click", () => clearMulti());
+
+// Shift-drag on the background draws a box: every block it touches joins the selection.
+function startMarquee(e) {
+  const a = toCanvas(e);
+  const base = new Set(state.multi);
+  if (state.selected) base.add(state.selected);
+  state.selected = null;
+  const box = document.createElementNS(SVGNS, "rect");
+  box.setAttribute("class", "marquee");
+  box.setAttribute("rx", 3 / state.view.k);
+  box.style.strokeWidth = 1.5 / state.view.k;
+  viewport.appendChild(box);
+  svg.setPointerCapture(e.pointerId);
+  svg.classList.add("selecting");
+  dragging = true;
+  let hits = new Set();
+  const pos = state.positions[state.mode];
+  const ns = nodes();
+  const move = (ev) => {
+    const b = toCanvas(ev);
+    const x0 = Math.min(a.x, b.x), y0 = Math.min(a.y, b.y), x1 = Math.max(a.x, b.x), y1 = Math.max(a.y, b.y);
+    box.setAttribute("x", x0); box.setAttribute("y", y0);
+    box.setAttribute("width", x1 - x0); box.setAttribute("height", y1 - y0);
+    hits = new Set();
+    for (const n of ns) {
+      const p = pos[n.id];
+      if (p && p.x < x1 && p.x + W > x0 && p.y < y1 && p.y + nodeHeight(n) > y0) hits.add(n.id);
+    }
+    // Light the blocks up as the box passes over them, without a full redraw.
+    for (const g of nodesLayer.querySelectorAll(".node")) {
+      g.classList.toggle("selected", base.has(g.dataset.id) || hits.has(g.dataset.id));
+    }
+  };
+  const up = () => {
+    svg.removeEventListener("pointermove", move);
+    svg.removeEventListener("pointerup", up);
+    svg.removeEventListener("pointercancel", up);
+    svg.classList.remove("selecting");
+    box.remove();
+    dragging = false;
+    state.multi = new Set([...base, ...hits]);
+    render();
+  };
+  svg.addEventListener("pointermove", move);
+  svg.addEventListener("pointerup", up);
+  svg.addEventListener("pointercancel", up);
+}
+
 // Pan by dragging the background, zoom with the wheel or trackpad pinch.
 svg.addEventListener("pointerdown", (e) => {
   if (e.target !== svg && e.target.id !== "bg") return;
+  if (e.shiftKey && e.button === 0) { e.preventDefault(); startMarquee(e); return; }
   const start = { x: e.clientX, y: e.clientY, vx: state.view.x, vy: state.view.y };
   let moved = false;
   svg.setPointerCapture(e.pointerId);
@@ -1124,7 +1203,9 @@ svg.addEventListener("pointerdown", (e) => {
     svg.removeEventListener("pointermove", move);
     svg.removeEventListener("pointerup", up);
     svg.classList.remove("panning");
-    if (!moved && (state.selected || state.trace)) { state.selected = null; state.trace = null; traceCard.at = null; render(); }
+    if (!moved && (state.selected || state.trace || state.multi.size)) {
+      state.selected = null; state.trace = null; traceCard.at = null; state.multi.clear(); render();
+    }
   };
   svg.addEventListener("pointermove", move);
   svg.addEventListener("pointerup", up);
@@ -1162,6 +1243,7 @@ function fit() {
 const $ = (id) => document.getElementById(id);
 function setMode(m) {
   state.mode = m;
+  state.multi.clear();
   save("dv.mode", m);
   $("mode-network").setAttribute("aria-pressed", m === "network");
   $("mode-flow").setAttribute("aria-pressed", m === "flow");
@@ -1190,7 +1272,7 @@ function updateExpandButton() {
 document.addEventListener("keydown", (e) => {
   if (e.target.closest("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return;
   if (state.view$ !== "diagram") return;
-  if (e.key === "Escape") { if (state.armed) setArmed(null); else clearTrace(); }
+  if (e.key === "Escape") { if (state.armed) setArmed(null); else if (!clearMulti()) clearTrace(); }
   if (e.key === "e" || e.key === "E") $("btn-expand").click();
   if (e.key === "b" || e.key === "B") $("btn-bw").click();
 });

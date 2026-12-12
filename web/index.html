@@ -65,6 +65,10 @@
       <p><b>Drop a Dante Controller preset or a saved setup here</b>, or use Open.</p>
       <p class="muted">When the server is running on a Mac on the Dante network, the live network appears here automatically.</p>
     </div>
+    <div id="selection-pill" class="selection-pill" hidden>
+      <span class="count"></span><span class="muted">Drag one to move them together</span>
+      <button id="selection-clear">Clear</button>
+    </div>
     <aside id="panel" class="panel" hidden></aside>
     <aside id="cmp-panel" class="cmp-panel" hidden aria-label="Compare with preset">
       <button id="cmp-panel-close" class="close" aria-label="Close">×</button>
@@ -174,7 +178,7 @@
       <div class="confirm-actions"><button id="confirm-cancel">Cancel</button><button id="confirm-ok" class="primary">Apply</button></div>
     </dialog>
   </main>
-  <footer class="hint diagram-only">Drag blocks to arrange · click a block to show its channels · click a channel or wire to see where it goes and its level history (Esc clears) · E expands or collapses all · drag the background to pan · scroll to zoom</footer>
+  <footer class="hint diagram-only">Drag blocks to arrange · click a block to show its channels · click a channel or wire to see where it goes and its level history (Esc clears) · E expands or collapses all · drag the background to pan · shift-drag to box-select several blocks · scroll to zoom</footer>
   <script type="module" src="app.js"></script>
 </body>
 </html>
