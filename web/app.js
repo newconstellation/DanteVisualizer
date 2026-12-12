@@ -6,6 +6,7 @@ import { initSolo, mountSoloControls, refresh as refreshSolo } from "./solo.js";
 import { initEdit, edit, editing, leaveEdit, setEdit, mountPatchControls, refresh as refreshEdit, patch } from "./edit.js";
 import { initDraft, draft, onModel as draftOnModel, isDrafted, planPush, clearDraft } from "./draft.js";
 import { initWorkspace, refresh as refreshWorkspace, forgetDevice } from "./workspace.js";
+import { initMeters, renderMeters, updateMeters, closePop as closeMeterPop } from "./meters.js";
 import { initCompare, ghostRoutes, liveMark, refreshCompare, compareLine, ghostText, hideComparePanel } from "./compare-ui.js";
 
 // ---------- geometry ----------
@@ -32,7 +33,7 @@ const state = {
   colors: new Map(),
   levels: null,                           // { device: { tx: [dB|null], rx: [dB|null], age } }
   badges: {},                             // from the monitor: { device: [{ kind: "clock"|"ip", severity, text }] }
-  view$: "diagram",                       // "diagram" | "monitor"
+  view$: "diagram",                       // "diagram" | "meters" | "monitor"
   bandwidth: load("dv.bandwidth", false),  // show estimated Mb/s on the wires
 };
 
@@ -261,6 +262,7 @@ function placeLabel(path, placed, w = 60) {
 const labelWidth = (text) => text.length * 7.2 + 16;
 
 function render() {
+  if (state.view$ === "meters") { renderMeters(); return; }   // the diagram is redrawn on the way back
   if (!state.model) return;
   const ns = nodes();
   const byId = new Map(ns.map((n) => [n.id, n]));
@@ -610,6 +612,7 @@ function applyLevels() {
     x.el.setAttribute("class", "live-count" + (count(d.rx) + count(d.tx) ? " on" : ""));
   }
   updateClipsButton();
+  if (state.view$ === "meters") updateMeters();
 }
 
 // ---------- clips ----------
@@ -1566,14 +1569,18 @@ function setView(v) {
   state.view$ = v;
   save("dv.view", v);
   document.body.classList.toggle("view-monitor", v === "monitor");
+  document.body.classList.toggle("view-meters", v === "meters");
   $("monitor").hidden = v !== "monitor";
-  $("view-diagram").setAttribute("aria-pressed", String(v === "diagram"));
-  $("view-monitor").setAttribute("aria-pressed", String(v === "monitor"));
+  $("meters").hidden = v !== "meters";
+  for (const x of ["diagram", "meters", "monitor"]) $("view-" + x).setAttribute("aria-pressed", String(v === x));
   hideTip();
+  if (v !== "meters") closeMeterPop();
   if (v === "monitor") monitorRendered();
+  else if (v === "meters") renderMeters(true);
   else render();
 }
 $("view-diagram").onclick = () => setView("diagram");
+$("view-meters").onclick = () => setView("meters");
 $("view-monitor").onclick = () => setView("monitor");
 
 // Show a device on the diagram: switch to it, select the block and bring it to the middle.
@@ -1606,6 +1613,7 @@ function updateProblems(mon) {
 }
 $("btn-problems").onclick = () => {
   if (state.view$ === "monitor") showMonitorTab("overview");
+  else if (state.view$ === "meters") { setView("monitor"); showMonitorTab("overview"); }
   else toggleSidebar();
 };
 
@@ -1660,8 +1668,32 @@ initCompare({
   status: showStatus,
 });
 
+initMeters({
+  getModel: () => state.model,
+  getRoutes: () => state.routes,
+  getLevels: () => state.levels,
+  getColor: (name) => state.colors.get(name),
+  getClip: clipOf,
+  clipCount,
+  onShowDevice: selectDevice,
+  // Where each device stands on the diagram, as a reading-order rank: rows of blocks top
+  // to bottom (within 100 px counts as the same row), then left to right.
+  getDiagramOrder() {
+    const pos = state.positions[state.mode] || {};
+    const at = [];
+    for (const n of state.model ? nodes() : []) {
+      const p = pos[n.id];
+      if (p) at.push({ name: n.device.name, y: Math.round(p.y / 100), x: p.x });
+    }
+    at.sort((a, b) => a.y - b.y || a.x - b.x);
+    const rank = new Map();
+    at.forEach((p, i) => { if (!rank.has(p.name)) rank.set(p.name, i); });
+    return rank;
+  },
+});
+
 setMode(state.mode);
-if (load("dv.view", "diagram") === "monitor") setView("monitor");
+if (["monitor", "meters"].includes(load("dv.view", "diagram"))) setView(load("dv.view", "diagram"));
 updateLiveButton();
 tellApp(true);   // the app may still have metering off from before a reload
 poll();
