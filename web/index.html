@@ -13,6 +13,7 @@
     <h1><img class="logo" src="logo.png" alt="" width="22" height="22">Dante Visualizer</h1>
     <div class="seg view-seg" role="group" aria-label="Show">
       <button id="view-diagram" aria-pressed="true" title="The signal-flow diagram (⌘1 / ⌘2 pick its layout)">Diagram</button>
+      <button id="view-meters" aria-pressed="false" title="Every device on one grid, with a meter for each channel">Meters</button>
       <button id="view-monitor" aria-pressed="false" title="Network health: problems, devices, clock, switches and cables">Monitor<span id="m-tab-count" class="count" hidden></span></button>
     </div>
     <div class="seg diagram-only" role="group" aria-label="View">
@@ -74,6 +75,24 @@
       <div class="m-side-head"><b>Monitor</b><button id="m-side-open" title="Open the full Monitor view">Open view</button><button id="m-side-close" class="close" aria-label="Close the sidebar">×</button></div>
       <div id="m-side-body"></div>
     </aside>
+    <section id="meters" class="meters" hidden aria-label="Meters">
+      <div class="m-top" id="meters-bar">
+        <div class="seg" role="group" aria-label="Meter size">
+          <button data-size="s" title="Small meters: fit the most devices on screen">S</button>
+          <button data-size="m" title="Medium meters">M</button>
+          <button data-size="l" title="Large meters">L</button>
+        </div>
+        <label class="mg-order muted">Order <select id="meters-order" title="The order of the devices on the grid">
+          <option value="name">By name</option>
+          <option value="diagram">As on the diagram</option>
+        </select></label>
+        <button id="meters-peak" class="toggle" aria-pressed="true" title="Hold each meter's peak for a moment">Peak hold</button>
+        <span class="muted m-meta">Click a meter or a device for details</span>
+      </div>
+      <div id="meters-grid" class="mg-grid"></div>
+      <p id="meters-empty" class="muted mg-empty" hidden>No devices yet.</p>
+      <div id="meter-pop" class="tooltip pinned meter-pop" hidden></div>
+    </section>
     <section id="monitor" class="monitor" hidden aria-label="Monitor">
       <div class="m-top">
         <div class="seg" id="m-nav" role="group" aria-label="Monitor pages">

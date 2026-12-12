@@ -100,6 +100,17 @@ Everything here opens on a click, never on hover, and only reads: nothing change
 - **Level history.** The server keeps each channel's loudest level per second for the last hour (in memory, while levels are on). Click a channel row or a single wire and the click card shows a strip chart for 1 minute, 10 minutes or 1 hour: red ticks where it clipped, grey bands where it was silent, and for a wire both the sent and received level. Click on the chart to read the level at that moment.
 - **Bandwidth.** **Bandwidth** in the toolbar (or B) labels each device-to-device flow with its estimated Mb/s and makes the wire thicker the more it carries. The estimate is worked out from the routes: channels, sample rate, bit depth, and unicast (4 channels per flow) or multicast (8 per flow), using Audinate's figure of about 6 Mb/s for a 4-channel, 48 kHz, 24-bit unicast flow. The bundle's click card and the device panel show it too.
 
+## Meters view
+
+**Meters** (between **Diagram** and **Monitor** at the top left) shows every device on one grid of cards, each with a meter for every channel, like a rack of meter bridges. It only reads: nothing is sent to the devices beyond the metering the diagram already uses.
+
+- **A card per device**, in its diagram colour, with its inputs and outputs as vertical meters: green, yellow from −6 dBFS, red at full scale, scaled from −60 dBFS. Channel numbers run underneath, and channels wrap into rows so a 64-channel console stays readable. A red light on top of a meter means that channel clipped (until **Clear clips**). Striped meters have no reading.
+- **The cards wrap to fill the window**, so a wide screen shows more devices side by side. **S / M / L** sets the meter size: S fits the most devices on screen.
+- **Order**: by name, or **As on the diagram** (top to bottom, then left to right), so arranging the diagram arranges the grid.
+- **Peak hold** keeps each meter's peak for a moment as a thin line.
+- The footer counts the channels with signal ("13/16 in · 28/32 out") and how many clipped. Offline devices are greyed out.
+- **Details on click**, never on hover: click a meter for the channel's name, level, where it comes from or goes to, and its level history; click a card's header for the device, with **Show on diagram**.
+
 ## Monitor view
 
 **Monitor** (next to **Diagram** at the top left) is Dante Monitor, built in. It runs inside the diagram server and shares its port, its network and its picture of the devices. It only listens and reads: it pings devices, listens to the Dante clock and reads switches over SNMP, and never changes anything on them.
